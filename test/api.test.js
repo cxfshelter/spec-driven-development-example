@@ -1,5 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import {once} from 'node:events';
+import {request} from 'node:http';
+import {json} from 'node:stream/consumers';
 import {open} from '../src/db.js';
 import {app} from '../src/server.js';
 
@@ -19,7 +22,7 @@ async function api(t) {
   const keep = await add({name: 'Ida Berg'}), other = await add({name: 'Ida B. Berg', phone: '555-0202'});
   const merge = (body, options) => call('POST', '/contacts/merge', {body: typeof body === 'string' ? body : JSON.stringify(body), ...options});
   const all = () => db.prepare('SELECT * FROM contact ORDER BY id').all();
-  return {call, merge, all, keep, other};
+  return {db, server, call, add, merge, all, keep, other};
 }
 
 test('one request merges and answers with the kept contact as viewing it shows it', async t => {
@@ -77,4 +80,48 @@ test('keep and merge count only as names in the body itself, not inside other va
   const {merge, keep, other} = await api(t);
   const body = `{"note": {"keep": 1, "merge": [{"keep": 2}]}, "text": "\\"keep\\": {", "also": "keep", "keep": ${keep}, "merge": ${other}}`;
   assert.equal((await merge(body)).status, 200);
+});
+
+// Holds back the last byte of each merge until the server has all of them open, so they are in progress together.
+async function together(server, bodies) {
+  let arrived = 0;
+  const allOpen = new Promise(done => server.on('request', () => { if (++arrived === bodies.length) done(); }));
+  const sent = bodies.map(body => {
+    const data = JSON.stringify(body);
+    const req = request({port: server.address().port, method: 'POST', path: '/contacts/merge',
+      headers: {authorization: 'Bearer admin-token', 'content-length': Buffer.byteLength(data)}});
+    const answer = once(req, 'response').then(async ([res]) => ({status: res.statusCode, data: await json(res)}));
+    req.write(data.slice(0, -1));
+    return {finish: () => req.end(data.slice(-1)), answer};
+  });
+  await allOpen;
+  for (const {finish} of sent) finish();
+  return Promise.all(sent.map(({answer}) => answer));
+}
+
+test('opposite merges of one pair sent together: one succeeds, one is not found, one contact remains', async t => {
+  for (const reversed of [false, true]) {
+    const {server, all, keep, other} = await api(t);
+    const bodies = [{keep, merge: other}, {keep: other, merge: keep}];
+    const answers = await together(server, reversed ? bodies.reverse() : bodies);
+    assert.deepEqual(answers.map(a => a.status).sort(), [200, 404]);
+    assert.deepEqual(all().map(row => ({...row})), [answers.find(a => a.status === 200).data]);
+  }
+});
+
+test('two merges into one contact sent together both succeed, and the first one fills its empty phone', async t => {
+  for (const reversed of [false, true]) {
+    const {db, server, add, all, keep, other} = await api(t);
+    const third = await add({name: 'I. Berg', phone: '555-0303'});
+    const phones = {[other]: '555-0202', [third]: '555-0303'};
+    // Notes the order the merges really ran in, which the order of sending does not promise.
+    db.exec(`CREATE TABLE gone (n INTEGER PRIMARY KEY, id INTEGER);
+      CREATE TRIGGER note_gone AFTER DELETE ON contact BEGIN INSERT INTO gone (id) VALUES (old.id); END`);
+    const bodies = [{keep, merge: other}, {keep, merge: third}];
+    const answers = await together(server, reversed ? bodies.reverse() : bodies);
+    assert.deepEqual(answers.map(a => a.status), [200, 200]);
+    const first = db.prepare('SELECT id FROM gone ORDER BY n').get().id;
+    assert.deepEqual(all().map(c => [c.id, c.phone]), [[keep, phones[first]]]);
+    for (const {data} of answers) assert.equal(data.phone, phones[first]);
+  }
 });
