@@ -1,66 +1,57 @@
 # Spec: Merge duplicate contacts
 
-Status: draft | Owner: not named yet (U1) | Last changed: 2026-12-29
+Status: draft | Owner: Noor, product | Last changed: 2026-12-29
 
 ## 1. Why
 Our customers end up with duplicate contacts: two records for the same person. They need a way to merge them into one. Today the product has no way to merge or remove a contact.
-We'll know it works when: not decided yet (U2).
+Today customers write to support, and support cleans up about 40 pairs a month by hand.
+We'll know it works when: support cleans up fewer than 10 pairs a month, two months after release.
 
 ## 2. Behavior
 Write what happens, not how it is coded.
 - B1. When a user merges two contacts that are the same person, the two become one contact. Check: the contact list shows that person once where it showed them twice.
-
-Who can do this, what the merged contact contains and what happens to the other record are undecided (U4 to U12).
+- B2. A merge is started through the API only, for now. Check: a merge request to the API merges the two contacts, and no other way to start one is added.
+- B3. An admin can merge any two contacts of their workspace. Check: an admin merges two contacts owned by two other users, and it succeeds.
+- B4. A member can merge two contacts only if they own both. Check: a member's merge of two contacts they own succeeds; if they own only one or neither, it is refused and neither contact changes.
+- B5. The merge happens without a preview or confirmation step. Check: a single request completes the merge.
+- B6. The answer to a merge shows the merged contact. Check: the values in the answer match what viewing the kept contact returns afterwards.
+- B7. The user says which of the two contacts to keep. Check: merging the same kind of pair with each choice keeps the chosen one, whether it is the older or the newer.
+- B8. Where the kept contact has a value for name, email, company or phone, that value stays. Check: with two different phone numbers, the merged contact has the kept contact's number.
+- B9. Where a field of the kept contact is empty, it is filled from the other contact. Check: the kept contact has no phone and the other has one; the merged contact has that phone.
+- B10. A value that loses is not saved anywhere. Check: after a merge, the other contact's differing phone number is nowhere in the stored data.
+- B11. The merged contact keeps the owner of the kept contact. Check: merge contacts with different owners; the owner is the kept contact's.
+- B12. The merged contact keeps the created date of the kept contact. Check: merge contacts with different created dates; the date is the kept contact's.
+- B13. The other contact is deleted for good. Check: after a merge, its record is no longer stored.
+- B14. Opening the other contact later says not found. Check: viewing it by its old id returns not found.
+- B15. A merge cannot be undone. Check: the product offers no undo or restore.
 
 ## 3. When things go wrong
-- E1. If the request has no known token, then it is refused, as every request is today, and neither contact changes.
-- E2. If either contact does not exist or belongs to another workspace, then it is treated as not found, neither contact changes, and nothing about the other workspace's contact is revealed.
+- E1. If the request has no known token, then it is refused, as every request is today, and neither contact changes. Check: a merge without a known token is refused and both contacts are as before.
+- E2. If either contact does not exist or belongs to another workspace, then it is treated as not found, neither contact changes, and nothing about the other workspace's contact is revealed. Check: a merge naming another workspace's contact gets the same answer as one naming an id that does not exist.
+- E3. If a user tries to merge a contact with itself, then it is refused and nothing changes. Check: the request is refused and the contact still exists as before.
+- E4. If a merge is sent again, or names a contact already merged away, then the answer is not found and nothing changes. Check: send the same merge twice; the second gets not found and the kept contact is as the first left it.
+- E5. If two requests collide because one merge has already removed a contact the other needs, then the one that comes second gets not found and changes nothing. Check: two merges of the same pair with opposite choices, sent together; one succeeds, the other gets not found, and one contact remains.
+- E6. If a merge fails partway, then both contacts are left exactly as they were. Check: force a failure between the steps of a merge; both contacts are unchanged.
 
-Other failures, including two people acting at the same time, are undecided (U14 to U17).
+Other cases of two people acting at the same time are undecided (U16).
 
 ## 4. Not included
-- Nothing has been ruled out yet (U19 to U21).
+- N1. Finding or suggesting duplicates; the user picks the two. Look at this again when customers with more than 1,000 contacts ask for it. Check: the release adds no search or suggestion for duplicates.
+- N2. Merging more than two contacts at once. Check: one merge request takes exactly two contacts.
+- N3. Warning about or blocking a likely duplicate when a contact is created. Check: creating a contact with the same details as an existing one succeeds as it does today.
 
 ## 5. Must stay as it is
 - A user sees and changes only contacts in their own workspace.
 - A request without a known token is refused.
-- A member cannot change a contact someone else owns through an ordinary edit. An admin can. Whether merging follows the same rule is U5.
+- A member cannot change a contact someone else owns through an ordinary edit. An admin can. Merging has its own rules (B3, B4).
 - Listing, viewing, creating and editing contacts behave as they do now for contacts that have not been merged.
 - Contacts already stored are still there and usable after this feature is released.
 
 ## 6. Undecided
 Stop and ask before building anything that depends on these.
 
-Ownership and success
-- U1. Who owns this spec? Affects: the header.
-- U2. What result would show that this works, and by when? Affects: section 1.
-- U3. What goes wrong for customers today because of duplicates, and what do they do about them now? Affects: section 1.
-
-Who and how
-- U4. How does a user start a merge: through the API only, or also somewhere else? Affects: B1.
-- U5. Who may merge: any member, only someone who owns both contacts, only someone who owns one of them, or only an admin? Affects: B1.
-- U6. Does the user see the result and confirm it before the merge happens? Affects: B1.
-
-The result
-- U7. Which of the two contacts survives: the user's choice, the older one, or another rule? Affects: B1.
-- U8. When both have a different name, email, company or phone, which value is kept? Can the user choose for each one? Is the other value saved anywhere? Affects: B1.
-- U9. When one has a value and the other is blank, is the value carried over? Affects: B1.
-- U10. Who owns the merged contact, and which created date does it keep? Affects: B1, U5.
-- U11. What happens to the other record: deleted for good, or kept but hidden? Affects: B1, U13.
-- U12. What does someone get when they open or edit the record that was merged away, for example from a saved link or another system: not found, or the surviving contact? Affects: B1.
-- U13. Can a merge be undone? If so, by whom and for how long? Affects: B1, U11.
-
-When things go wrong
-- U14. What happens if a user tries to merge a contact with itself? Affects: section 3.
-- U15. What happens if the same merge is sent twice, or one of the two was already merged away? Affects: section 3.
-- U16. What happens if two people merge or edit the same contacts at the same time? Affects: section 3.
-- U17. If a merge fails partway, must both contacts be left exactly as they were? Affects: section 3.
-- U18. Must there be a record of who merged what, and when? Affects: B1, U13.
-
-Scope
-- U19. Should the product find or suggest duplicates, or does the user pick the two? Affects: section 4.
-- U20. Is merging more than two contacts at once needed now? Affects: B1, section 4.
-- U21. Should creating a contact warn about or block a likely duplicate? Affects: section 4, section 5.
+- U16. What happens when two requests touch the same contact and neither removes a contact the other needs? For example, an edit of either contact lands just before a merge, an edit of the kept contact arrives at the same time as a merge, or two merges share only the kept contact. Affects: section 3.
+- U18. Must there be a record of who merged what, and when? To ask: the security lead. Affects: section 2.
 
 ## 7. Tasks
 Filled in after sections 1 to 6 are agreed.
