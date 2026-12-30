@@ -20,7 +20,16 @@ export function listContacts(db, user) {
   return db.prepare('SELECT * FROM contact WHERE workspace = ? ORDER BY name LIMIT 200').all(user.workspace);
 }
 
+// Missing, blank and only spaces. Anything else is a value, valid or not.
+const isEmpty = value => /^ *$/.test(value ?? '');
+
 export function mergeContacts(db, user, keepId, mergeId) {
+  const keep = getContact(db, user, keepId), other = getContact(db, user, mergeId);
+  if (keep && other) {
+    for (const field of FIELDS) {
+      if (isEmpty(keep[field]) && !isEmpty(other[field])) db.prepare(`UPDATE contact SET ${field} = ? WHERE id = ?`).run(other[field], keep.id);
+    }
+  }
   db.prepare('DELETE FROM contact WHERE id = ? AND workspace = ?').run(mergeId, user.workspace);
   return getContact(db, user, keepId);
 }

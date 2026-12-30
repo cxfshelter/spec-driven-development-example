@@ -36,6 +36,19 @@ test('an invalid email on the kept contact stays', () => {
   assert.equal(mergeContacts(db, admin, older.id, newer.id).email, 'not an email');
 });
 
+for (const [state, empty] of [['missing', null], ['blank', ''], ['only spaces', '   ']]) {
+  test(`a kept field that is ${state} is filled from the other contact`, () => {
+    for (const field of ['name', 'email', 'company', 'phone']) {
+      const db = open(), {older, newer} = pair(db);
+      // Set directly: creating a contact refuses an empty name and stores an empty email as missing.
+      if (field !== 'name' || empty !== null) db.prepare(`UPDATE contact SET ${field} = ? WHERE id = ?`).run(empty, older.id);
+      else continue; // the table does not allow a missing name
+      // Spread both: the database's rows have no prototype, and a strict comparison would notice.
+      assert.deepEqual({...mergeContacts(db, admin, older.id, newer.id)}, {...older, [field]: newer[field]});
+    }
+  });
+}
+
 test('after a merge no query finds the other record or its values', () => {
   const db = open(), {older, newer} = pair(db);
   const lost = [newer.name, newer.email, newer.company, newer.phone];
