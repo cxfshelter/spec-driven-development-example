@@ -1,0 +1,29 @@
+export class Invalid extends Error {}
+
+const FIELDS = ['name', 'email', 'company', 'phone'];
+
+export function createContact(db, user, input) {
+  const name = String(input.name ?? '').trim();
+  if (!name) throw new Invalid('name is required');
+  const email = input.email ? String(input.email).trim() : null;
+  if (email && !/^[^@\s]+@[^@\s]+$/.test(email)) throw new Invalid('email is not valid');
+  const {lastInsertRowid} = db.prepare('INSERT INTO contact (workspace, name, email, company, phone, owner) VALUES (?, ?, ?, ?, ?, ?)')
+    .run(user.workspace, name, email, input.company ?? null, input.phone ?? null, user.id);
+  return getContact(db, user, lastInsertRowid);
+}
+
+export function getContact(db, user, id) {
+  return db.prepare('SELECT * FROM contact WHERE id = ? AND workspace = ?').get(id, user.workspace) ?? null;
+}
+
+export function listContacts(db, user) {
+  return db.prepare('SELECT * FROM contact WHERE workspace = ? ORDER BY name LIMIT 200').all(user.workspace);
+}
+
+export function updateContact(db, user, id, input) {
+  const contact = getContact(db, user, id);
+  if (!contact) return null;
+  if (user.role !== 'admin' && contact.owner !== user.id) throw new Invalid('only the owner or an admin can change this contact');
+  for (const field of FIELDS) if (field in input) db.prepare(`UPDATE contact SET ${field} = ? WHERE id = ?`).run(input[field], id);
+  return getContact(db, user, id);
+}
