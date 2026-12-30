@@ -20,6 +20,11 @@ export function listContacts(db, user) {
   return db.prepare('SELECT * FROM contact WHERE workspace = ? ORDER BY name LIMIT 200').all(user.workspace);
 }
 
+export function mergeContacts(db, user, keepId, mergeId) {
+  db.prepare('DELETE FROM contact WHERE id = ? AND workspace = ?').run(mergeId, user.workspace);
+  return getContact(db, user, keepId);
+}
+
 export function updateContact(db, user, id, input) {
   const contact = getContact(db, user, id);
   if (!contact) return null;

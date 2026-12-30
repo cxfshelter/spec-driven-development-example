@@ -8,6 +8,8 @@ const COLUMNS = 'id, workspace, name, email, company, phone, owner, created';
 
 export function open(path = ':memory:') {
   const db = new DatabaseSync(path);
+  // Without this, deleted and replaced values stay readable in the file.
+  db.exec('PRAGMA secure_delete = ON');
   db.exec(`
     CREATE TABLE IF NOT EXISTS user (id INTEGER PRIMARY KEY, workspace INTEGER NOT NULL, token TEXT UNIQUE NOT NULL, role TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS contact ${CONTACT};
@@ -21,8 +23,7 @@ export function open(path = ':memory:') {
 function stopReusingIds(db) {
   const outdated = () => !db.prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'contact'").get().sql.includes('AUTOINCREMENT');
   if (!outdated()) return;
-  // Without this the dropped table's values stay readable in the file.
-  db.exec('PRAGMA secure_delete = ON; BEGIN IMMEDIATE');
+  db.exec('BEGIN IMMEDIATE');
   try {
     if (outdated()) db.exec(`
       CREATE TABLE contact_new ${CONTACT};
