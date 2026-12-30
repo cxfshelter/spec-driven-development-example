@@ -4,7 +4,7 @@ import {mkdtempSync, readFileSync, rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {open} from '../src/db.js';
-import {createContact, getContact, listContacts, mergeContacts} from '../src/contacts.js';
+import {Invalid, createContact, getContact, listContacts, mergeContacts} from '../src/contacts.js';
 
 const admin = {id: 1, workspace: 1, role: 'admin'}, member = {id: 2, workspace: 1, role: 'member'};
 
@@ -80,3 +80,61 @@ test('a simple merge leaves none of the other values in the database file', t =>
   db.close();
   assert.deepEqual(inFile(), []);
 });
+
+const colleague = {id: 3, workspace: 1, role: 'member'}, outsider = {id: 4, workspace: 2, role: 'admin'};
+
+// The member owns two contacts, a colleague one, and another workspace one. The first has no
+// phone, so a merge that gets as far as filling fields shows up as a change.
+function team() {
+  const db = open();
+  const add = (user, input) => createContact(db, user, input).id;
+  const mine = add(member, {name: 'Ida Berg'});
+  const alsoMine = add(member, {name: 'Ida B. Berg', phone: '555-0202'});
+  const theirs = add(colleague, {name: 'I. Berg', phone: '555-0303'});
+  const foreign = add(outsider, {name: 'Ida Berg', phone: '555-0404'});
+  const all = () => db.prepare('SELECT * FROM contact ORDER BY id').all();
+  return {db, all, mine, alsoMine, theirs, foreign, missing: 999};
+}
+
+test('an admin merges two contacts owned by two other users', () => {
+  const {db, mine, theirs} = team();
+  assert.equal(mergeContacts(db, admin, mine, theirs).phone, '555-0303');
+  assert.equal(getContact(db, admin, theirs), null);
+});
+
+test('a member merges two contacts they own', () => {
+  const {db, mine, alsoMine} = team();
+  assert.equal(mergeContacts(db, member, mine, alsoMine).phone, '555-0202');
+  assert.equal(getContact(db, member, alsoMine), null);
+});
+
+// Each case gives the ids to keep and to merge. Every refusal must leave all contacts as they were.
+function refused(title, user, cases, check) {
+  test(title, () => {
+    const contacts = team(), before = contacts.all();
+    for (const [keep, merge] of cases(contacts)) {
+      check(() => mergeContacts(contacts.db, user, keep, merge), `keep ${JSON.stringify(keep)}, merge ${JSON.stringify(merge)}`);
+    }
+    assert.deepEqual(contacts.all(), before);
+  });
+}
+const invalid = (run, label) => assert.throws(run, Invalid, label);
+const notFound = (run, label) => assert.equal(run(), null, label);
+
+refused('a member is refused when they own only one of the two', member,
+  ({mine, theirs}) => [[mine, theirs], [theirs, mine]], invalid);
+refused('a member is refused when they own neither', {id: 5, workspace: 1, role: 'member'},
+  ({mine, theirs}) => [[mine, theirs]], invalid);
+refused('a missing id is not found', admin,
+  ({mine, missing}) => [[mine, missing], [missing, mine], [missing, missing + 1], [mine, 'abc']], notFound);
+refused("another workspace's id is answered like a missing id", admin,
+  ({mine, foreign}) => [[mine, foreign], [foreign, mine]], notFound);
+refused('a contact cannot be merged with itself, however its id is written', admin,
+  ({mine}) => [[mine, mine], [mine, `0${mine}`], [`0${mine}`, mine], [String(mine), `${mine}.0`], [mine, ` ${mine} `]], invalid);
+refused('a request must name exactly one contact to keep and one to merge', admin,
+  ({mine, alsoMine, theirs}) => [undefined, null, '', '  ', true, {}, [], [alsoMine], [alsoMine, theirs]]
+    .flatMap(bad => [[mine, bad], [bad, mine]]), invalid);
+refused('a bad request or a merge with itself answers before not found', member,
+  ({missing}) => [[missing, missing], [missing, `0${missing}`], ['abc', 'abc'], [missing, undefined], [undefined, missing]], invalid);
+refused('not found answers before not allowed', member,
+  ({theirs, missing}) => [[theirs, missing], [missing, theirs]], notFound);

@@ -23,15 +23,25 @@ export function listContacts(db, user) {
 // Missing, blank and only spaces. Anything else is a value, valid or not.
 const isEmpty = value => /^ *$/.test(value ?? '');
 
+// One id: a number, or text that is not blank. Nothing, a list or an object does not name a contact.
+const isId = id => typeof id === 'number' || (typeof id === 'string' && id.trim() !== '');
+// 5, "05" and "5.0" all find contact 5 in the database. The text comparison covers ids that are not numbers.
+const sameId = (a, b) => String(a) === String(b) || Number(a) === Number(b);
+
+// Returns null if either contact is not found. The order of the refusals matters.
 export function mergeContacts(db, user, keepId, mergeId) {
+  if (!isId(keepId) || !isId(mergeId)) throw new Invalid('name one contact to keep and one to merge into it');
+  if (sameId(keepId, mergeId)) throw new Invalid('a contact cannot be merged with itself');
   const keep = getContact(db, user, keepId), other = getContact(db, user, mergeId);
-  if (keep && other) {
-    for (const field of FIELDS) {
-      if (isEmpty(keep[field]) && !isEmpty(other[field])) db.prepare(`UPDATE contact SET ${field} = ? WHERE id = ?`).run(other[field], keep.id);
-    }
+  if (!keep || !other) return null;
+  if (user.role !== 'admin' && (keep.owner !== user.id || other.owner !== user.id)) {
+    throw new Invalid('only the owner of both contacts or an admin can merge them');
   }
-  db.prepare('DELETE FROM contact WHERE id = ? AND workspace = ?').run(mergeId, user.workspace);
-  return getContact(db, user, keepId);
+  for (const field of FIELDS) {
+    if (isEmpty(keep[field]) && !isEmpty(other[field])) db.prepare(`UPDATE contact SET ${field} = ? WHERE id = ?`).run(other[field], keep.id);
+  }
+  db.prepare('DELETE FROM contact WHERE id = ?').run(other.id);
+  return getContact(db, user, keep.id);
 }
 
 export function updateContact(db, user, id, input) {
