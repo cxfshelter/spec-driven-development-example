@@ -4,7 +4,7 @@ import {mkdtempSync, readFileSync, rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {open} from '../src/db.js';
-import {Invalid, createContact, getContact, listContacts, mergeContacts} from '../src/contacts.js';
+import {Invalid, createContact, getContact, listContacts, mergeContacts, updateContact} from '../src/contacts.js';
 
 const admin = {id: 1, workspace: 1, role: 'admin'}, member = {id: 2, workspace: 1, role: 'member'};
 
@@ -138,3 +138,39 @@ refused('a bad request or a merge with itself answers before not found', member,
   ({missing}) => [[missing, missing], [missing, `0${missing}`], ['abc', 'abc'], [missing, undefined], [undefined, missing]], invalid);
 refused('not found answers before not allowed', member,
   ({theirs, missing}) => [[theirs, missing], [missing, theirs]], notFound);
+
+test('a merge that fails at the delete leaves both contacts unchanged', () => {
+  const {db, all, mine, theirs} = team(), before = all();
+  // Fails the delete only once the kept contact has its new phone.
+  db.exec(`CREATE TRIGGER fail_delete BEFORE DELETE ON contact
+    WHEN (SELECT phone FROM contact WHERE id = ${mine}) IS NOT NULL
+    BEGIN SELECT RAISE(ABORT, 'forced failure'); END`);
+  assert.throws(() => mergeContacts(db, admin, mine, theirs), /forced failure/);
+  assert.deepEqual(all(), before);
+  db.exec('DROP TRIGGER fail_delete');
+  assert.equal(mergeContacts(db, admin, mine, theirs).phone, '555-0303'); // nothing is left open
+});
+
+test('a merge uses the latest edits, and the kept contact still wins', () => {
+  const {db, mine, theirs} = team();
+  updateContact(db, admin, mine, {phone: '555-1111'});
+  updateContact(db, admin, theirs, {phone: '555-2222'});
+  assert.equal(mergeContacts(db, admin, mine, theirs).phone, '555-1111');
+});
+
+test('no other connection can save an edit while a merge reads and writes', t => {
+  const dir = mkdtempSync(join(tmpdir(), 'rolodesk-'));
+  t.after(() => rmSync(dir, {recursive: true}));
+  const path = join(dir, 'merge.sqlite'), db = open(path), other = open(path);
+  const {older, newer} = pair(db);
+  // Try an edit from the other connection ahead of every statement the merge prepares, reads first.
+  const prepare = db.prepare.bind(db);
+  let tried = 0;
+  t.mock.method(db, 'prepare', sql => {
+    tried++;
+    assert.throws(() => other.exec(`UPDATE contact SET phone = '555-9999' WHERE id = ${older.id}`), /locked/, sql);
+    return prepare(sql);
+  });
+  assert.equal(mergeContacts(db, admin, older.id, newer.id).phone, older.phone);
+  assert.ok(tried > 0);
+});

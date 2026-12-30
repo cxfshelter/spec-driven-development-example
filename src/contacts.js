@@ -28,8 +28,21 @@ const isId = id => typeof id === 'number' || (typeof id === 'string' && id.trim(
 // 5, "05" and "5.0" all find contact 5 in the database. The text comparison covers ids that are not numbers.
 const sameId = (a, b) => String(a) === String(b) || Number(a) === Number(b);
 
-// Returns null if either contact is not found. The order of the refusals matters.
+// All or nothing. IMMEDIATE takes the write lock before the first read, so what was read cannot change underneath.
 export function mergeContacts(db, user, keepId, mergeId) {
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    const merged = merge(db, user, keepId, mergeId);
+    db.exec('COMMIT');
+    return merged;
+  } catch (e) {
+    db.exec('ROLLBACK');
+    throw e;
+  }
+}
+
+// Returns null if either contact is not found. The order of the refusals matters.
+function merge(db, user, keepId, mergeId) {
   if (!isId(keepId) || !isId(mergeId)) throw new Invalid('name one contact to keep and one to merge into it');
   if (sameId(keepId, mergeId)) throw new Invalid('a contact cannot be merged with itself');
   const keep = getContact(db, user, keepId), other = getContact(db, user, mergeId);
